@@ -7,7 +7,7 @@ Free up disk space from old `node_modules` and Rust `target` folders. A small Wi
 ## What it does
 
 - Finds `node_modules` and `target` folders under the folder you choose.
-- Shows them by size, with the date the project was last touched. Projects untouched for 60+ days are highlighted.
+- Shows them sorted by size, age or name, with the date the project was last touched. Projects untouched for 60+ days are highlighted.
 - Moves the ones you select to the Recycle Bin, after asking you to confirm.
 
 ## Safety

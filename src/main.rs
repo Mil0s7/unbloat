@@ -251,6 +251,24 @@ enum Tab {
     Rust,
 }
 
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Sort {
+    #[default]
+    Size,
+    Oldest,
+    Name,
+}
+
+impl Sort {
+    fn label(self) -> &'static str {
+        match self {
+            Sort::Size => "Largest",
+            Sort::Oldest => "Oldest",
+            Sort::Name => "Name",
+        }
+    }
+}
+
 #[derive(Default)]
 struct App {
     found: Vec<Item>,
@@ -265,6 +283,7 @@ struct App {
     root: PathBuf,
     query: String,
     tab: Tab,
+    sort: Sort,
 }
 
 impl App {
@@ -331,6 +350,23 @@ impl App {
             .to_string_lossy()
             .to_lowercase()
             .contains(&self.query.to_lowercase())
+    }
+
+    // Które foldery pokazać i w jakiej kolejności. `found` jest posortowane po rozmiarze.
+    fn shown(&self) -> Vec<usize> {
+        let mut shown: Vec<usize> = (0..self.found.len())
+            .filter(|&i| self.visible(&self.found[i]))
+            .collect();
+        match self.sort {
+            Sort::Size => {}
+            Sort::Oldest => shown.sort_by_key(|&i| std::cmp::Reverse(self.found[i].days)),
+            Sort::Name => shown.sort_by_cached_key(|&i| {
+                let project = self.found[i].path.parent();
+                let name = project.and_then(Path::file_name).unwrap_or_default();
+                name.to_string_lossy().to_lowercase()
+            }),
+        }
+        shown
     }
 
     fn select_visible(&mut self) {
@@ -466,11 +502,9 @@ impl App {
     fn header(&mut self, ui: &mut egui::Ui, idle: bool) {
         ui.horizontal(|ui| {
             let total: u64 = self.found.iter().map(|i| i.bytes).sum();
-            ui.label(bold("Unbloat", 18.0));
             if !self.found.is_empty() {
-                ui.add_space(8.0);
                 ui.label(bold(human(total), 24.0));
-                ui.label(egui::RichText::new("to reclaim").color(MUTED));
+                ui.label(egui::RichText::new("to reclaim").size(15.0).color(MUTED));
             }
             // Przy pustej liście wystarcza jeden loader na środku.
             if !idle && !self.found.is_empty() {
@@ -541,6 +575,19 @@ impl App {
                 if ui.add(pill("Select shown", BG, MUTED)).clicked() {
                     self.select_visible();
                 }
+                let title = bold(format!("Sort: {}", self.sort.label()), 13.0).color(MUTED);
+                // Bez szarego tła, żeby wyglądał jak sąsiedni przycisk.
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = BG;
+                ui.menu_button(title, |ui| {
+                    for sort in [Sort::Size, Sort::Oldest, Sort::Name] {
+                        if ui
+                            .selectable_value(&mut self.sort, sort, sort.label())
+                            .clicked()
+                        {
+                            ui.close_menu();
+                        }
+                    }
+                });
             });
         });
     }
@@ -580,7 +627,7 @@ impl App {
                         ui.label(bold(count, 14.0));
                         ui.label(egui::RichText::new(self.selected_size()).color(MUTED));
                     } else {
-                        let hint = "Click projects to select them";
+                        let hint = "Click to select. Your code stays untouched.";
                         ui.label(egui::RichText::new(hint).color(MUTED));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -690,9 +737,7 @@ impl eframe::App for App {
             .fill(BG)
             .inner_margin(egui::Margin::symmetric(side - 8.0, 0.0));
         egui::CentralPanel::default().frame(body).show(ctx, |ui| {
-            let shown: Vec<usize> = (0..self.found.len())
-                .filter(|&i| self.visible(&self.found[i]))
-                .collect();
+            let shown = self.shown();
             if let Some(step) = &self.removing {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() / 3.0);
@@ -753,7 +798,7 @@ impl eframe::App for App {
                             }
                         });
                     ui.label(
-                        "You will need to reinstall or rebuild before running these projects.",
+                        "Only node_modules and target folders are removed. Reinstall or rebuild to run these projects again.",
                     );
                     ui.horizontal(|ui| {
                         if ui.add(pill("Move", TEXT, BG)).clicked() {
@@ -876,5 +921,25 @@ mod tests {
         assert!(frame(vec![button(false)]));
         frame(vec![button(true)]);
         assert!(!frame(vec![button(false)]));
+    }
+
+    #[test]
+    fn sorts_shown_folders() {
+        let item = |name: &str, bytes, days| Item {
+            path: PathBuf::from(name).join("node_modules"),
+            bytes,
+            days,
+            icon: None,
+            texture: None,
+        };
+        let mut app = App {
+            found: vec![item("beta", 9, 1), item("Alpha", 5, 3), item("gamma", 1, 7)],
+            ..Default::default()
+        };
+        assert_eq!(app.shown(), [0, 1, 2]);
+        app.sort = Sort::Oldest;
+        assert_eq!(app.shown(), [2, 1, 0]);
+        app.sort = Sort::Name;
+        assert_eq!(app.shown(), [1, 0, 2]);
     }
 }
