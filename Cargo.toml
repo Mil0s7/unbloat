@@ -1,0 +1,13 @@
+[package]
+name = "unbloat"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.29"
+trash = "5"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+
+[build-dependencies]
+winresource = "0.1"
