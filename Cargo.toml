@@ -2,6 +2,9 @@
 name = "unbloat"
 version = "0.1.0"
 edition = "2021"
+description = "Free up disk space from old node_modules and Rust target folders"
+license = "MIT"
+repository = "https://github.com/Mil0s7/unbloat"
 
 [dependencies]
 eframe = "0.29"

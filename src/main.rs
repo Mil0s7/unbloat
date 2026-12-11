@@ -578,15 +578,114 @@ impl App {
                 let title = bold(format!("Sort: {}", self.sort.label()), 13.0).color(MUTED);
                 // Bez szarego tła, żeby wyglądał jak sąsiedni przycisk.
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = BG;
+                let widgets = &mut ui.visuals_mut().widgets;
+                widgets.open.weak_bg_fill = SURFACE;
+                widgets.open.bg_stroke = egui::Stroke::NONE;
+                widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                widgets.active.bg_stroke = egui::Stroke::NONE;
                 ui.menu_button(title, |ui| {
-                    for sort in [Sort::Size, Sort::Oldest, Sort::Name] {
-                        if ui
-                            .selectable_value(&mut self.sort, sort, sort.label())
-                            .clicked()
-                        {
+                    ui.set_width(190.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (sort, text) in [
+                        (Sort::Size, "Largest first"),
+                        (Sort::Oldest, "Oldest first"),
+                        (Sort::Name, "Name, A to Z"),
+                    ] {
+                        if menu_row(ui, text, self.sort == sort) {
+                            self.sort = sort;
                             ui.close_menu();
                         }
                     }
+                });
+            });
+        });
+    }
+
+    // Potwierdzenie na przyciemnionym tle. Esc i klik w tło anulują.
+    fn confirm_dialog(&mut self, ctx: &egui::Context) {
+        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut accept = false;
+
+        egui::Area::new(egui::Id::new("dim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(egui::Pos2::ZERO)
+            .show(ctx, |ui| {
+                let screen = ui.ctx().screen_rect();
+                // Przechwytuje kliknięcia, żeby nie trafiały w listę pod spodem.
+                cancel |= ui.allocate_rect(screen, egui::Sense::click()).clicked();
+                let shade = egui::Color32::from_black_alpha(180);
+                ui.painter().rect_filled(screen, 0.0, shade);
+            });
+
+        let card = egui::Frame::none()
+            .fill(SURFACE)
+            .stroke(egui::Stroke::new(1.0_f32, LINE))
+            .rounding(18.0)
+            .inner_margin(24.0);
+        egui::Area::new(egui::Id::new("confirm"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                card.show(ui, |ui| {
+                    ui.set_width(420.0);
+                    let count = self.selected.len();
+                    let noun = if count == 1 { "folder" } else { "folders" };
+                    let title = format!("Move {count} {noun} to Recycle Bin?");
+                    ui.label(bold(title, 18.0));
+                    ui.add_space(12.0);
+                    ui.label(bold(self.selected_size(), 32.0));
+                    let note = "freed after you empty the Recycle Bin";
+                    ui.label(egui::RichText::new(note).color(MUTED));
+                    ui.add_space(14.0);
+
+                    egui::Frame::none()
+                        .fill(BG)
+                        .rounding(12.0)
+                        .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(220.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 10.0;
+                                    // `found` jest posortowane od największych.
+                                    for item in &self.found {
+                                        if self.selected.contains(&item.path) {
+                                            self.summary_line(ui, item);
+                                        }
+                                    }
+                                });
+                        });
+
+                    ui.add_space(14.0);
+                    let safety = "Your code stays. Run npm install or cargo build to restore.";
+                    ui.label(egui::RichText::new(safety).size(12.0).color(MUTED));
+                    ui.add_space(16.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        accept = ui.add(pill("Move to Recycle Bin", TEXT, BG)).clicked();
+                        cancel |= ui.add(pill("Cancel", LINE, TEXT)).clicked();
+                    });
+                });
+            });
+
+        if accept {
+            self.confirm = false;
+            let doomed = self.selected.iter().cloned().collect();
+            self.start(ctx, doomed);
+        } else if cancel {
+            self.confirm = false;
+        }
+    }
+
+    fn summary_line(&self, ui: &mut egui::Ui, item: &Item) {
+        let relative = item.path.strip_prefix(&self.root).unwrap_or(&item.path);
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(bold(human(item.bytes), 13.0));
+                ui.add_space(12.0);
+                // Długa ścieżka skraca się, zamiast wypychać rozmiar.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(relative.display().to_string()).truncate());
                 });
             });
         });
@@ -646,6 +745,38 @@ impl App {
     }
 }
 
+// Wiersz menu: cały klikalny, wybrany ma ptaszek.
+fn menu_row(ui: &mut egui::Ui, text: &str, chosen: bool) -> bool {
+    let size = egui::vec2(ui.available_width(), 34.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, chosen, text)
+    });
+    let painter = ui.painter();
+    if response.hovered() {
+        painter.rect_filled(rect, 8.0, LINE);
+    }
+    painter.text(
+        rect.left_center() + egui::vec2(12.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        text,
+        strong(13.0),
+        if chosen { TEXT } else { MUTED },
+    );
+    if chosen {
+        let c = rect.right_center() - egui::vec2(18.0, 0.0);
+        let tick = vec![
+            c + egui::vec2(-4.5, 0.0),
+            c + egui::vec2(-1.5, 3.5),
+            c + egui::vec2(4.5, -3.0),
+        ];
+        painter.add(egui::Shape::line(tick, egui::Stroke::new(2.0_f32, TEXT)));
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
 fn strong(size: f32) -> egui::FontId {
     egui::FontId::new(size, egui::FontFamily::Name("bold".into()))
 }
@@ -689,6 +820,10 @@ fn style(ctx: &egui::Context) {
     visuals.window_fill = SURFACE;
     visuals.window_stroke = egui::Stroke::new(1.0_f32, LINE);
     visuals.window_rounding = 16.0.into();
+    visuals.menu_rounding = 12.0.into();
+    // Płasko: bez cieni pod menu i okienkami.
+    visuals.window_shadow = egui::Shadow::NONE;
+    visuals.popup_shadow = egui::Shadow::NONE;
     visuals.extreme_bg_color = SURFACE;
     visuals.selection.bg_fill = LINE;
     for widget in [
@@ -701,6 +836,19 @@ fn style(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
     ctx.style_mut(|style| {
         style.spacing.button_padding = egui::vec2(14.0, 6.0);
+        style.spacing.menu_margin = egui::Margin::same(6.0);
+        // Wąski pasek przewijania o stałej szerokości, z własnym miejscem obok treści.
+        style.spacing.scroll = egui::style::ScrollStyle {
+            bar_width: 6.0,
+            floating_width: 6.0,
+            floating_allocated_width: 16.0,
+            bar_outer_margin: 0.0,
+            dormant_handle_opacity: 0.5,
+            dormant_background_opacity: 0.0,
+            active_background_opacity: 0.0,
+            interact_background_opacity: 0.0,
+            ..egui::style::ScrollStyle::floating()
+        };
         style.spacing.item_spacing = egui::vec2(8.0, 4.0);
     });
 }
@@ -778,39 +926,7 @@ impl eframe::App for App {
         });
 
         if self.confirm {
-            egui::Window::new("Are you sure?")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(format!(
-                        "Move to Recycle Bin: {} folder(s), {}?",
-                        self.selected.len(),
-                        self.selected_size()
-                    ));
-                    egui::ScrollArea::vertical()
-                        .max_height(160.0)
-                        .show(ui, |ui| {
-                            for path in &self.selected {
-                                let relative = path.strip_prefix(&self.root).unwrap_or(path);
-                                let text = relative.display().to_string();
-                                ui.label(egui::RichText::new(text).color(MUTED));
-                            }
-                        });
-                    ui.label(
-                        "Only node_modules and target folders are removed. Reinstall or rebuild to run these projects again.",
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.add(pill("Move", TEXT, BG)).clicked() {
-                            self.confirm = false;
-                            let doomed = self.selected.iter().cloned().collect();
-                            self.start(ctx, doomed);
-                        }
-                        if ui.add(pill("Cancel", SURFACE, MUTED)).clicked() {
-                            self.confirm = false;
-                        }
-                    });
-                });
+            self.confirm_dialog(ctx);
         }
     }
 }
